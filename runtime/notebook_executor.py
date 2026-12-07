@@ -24,6 +24,32 @@ from runtime.config import (MAX_ARTIFACT_BYTES, MAX_NOTEBOOK_BYTES,
                             RuntimeConfig, check_tree_size, confined_path)
 
 
+_ACTIVE_LOCK = __import__("threading").Lock()
+_ACTIVE_WORKERS: dict[int, subprocess.Popen] = {}
+
+
+def cancel_active_workers(grace_seconds: float = 3.0) -> None:
+    """Stop every fresh-kernel worker during API/container shutdown."""
+    with _ACTIVE_LOCK:
+        workers = list(_ACTIVE_WORKERS.values())
+    for worker in workers:
+        if worker.poll() is not None:
+            continue
+        try:
+            os.killpg(worker.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            continue
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline and any(w.poll() is None for w in workers):
+        time.sleep(0.05)
+    for worker in workers:
+        if worker.poll() is None:
+            try:
+                os.killpg(worker.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 class ExecutionFailure(RuntimeError):
     def __init__(self, code: str, message: str, *, cell_index: int | None = None,
                  executed: Path | None = None):
@@ -33,43 +59,31 @@ class ExecutionFailure(RuntimeError):
         self.executed = executed
 
 
-def _copy_snapshot(source: Path, target: Path, notebook_rel: str,
-                   working_rel: str) -> None:
-    """Copy only grading inputs, excluding workspace secrets and editor state."""
-    paths = {
-        "notebook-assessment.json",
-        notebook_rel,
-        "tests",
-        "data",
-        f"{Path(notebook_rel).parent.as_posix()}/data",
-        f"{working_rel}/data" if working_rel != "." else "data",
-    }
-    copied_bytes = 0
-    normalized_paths = {relative[2:] if relative.startswith("./") else relative for relative in paths}
-    for relative in sorted(normalized_paths):
-        if relative in ("", "."):
-            continue
-        src = source.joinpath(*Path(relative).parts)
-        if not src.exists():
-            continue
-        if src.is_symlink():
-            raise ConfigurationError(f"snapshot input is a symlink: {relative}")
-        dest = target.joinpath(*Path(relative).parts)
-        if src.is_dir():
-            for child in src.rglob("*"):
-                if child.is_symlink():
-                    raise ConfigurationError(f"snapshot input contains a symlink: {child.relative_to(source)}")
-                if child.is_file() and not any(part in ("__pycache__", ".ipynb_checkpoints", ".git") for part in child.parts):
-                    copied_bytes += child.stat().st_size
-                    if copied_bytes > MAX_WORKSPACE_BYTES:
-                        raise ConfigurationError("snapshot inputs exceed the size limit")
-            shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__", ".ipynb_checkpoints", ".git"), dirs_exist_ok=True)
-        elif src.is_file():
-            copied_bytes += src.stat().st_size
-            if copied_bytes > MAX_WORKSPACE_BYTES:
-                raise ConfigurationError("snapshot inputs exceed the size limit")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+def _copy_snapshot(workspace: Path, template: Path, target: Path, notebook_rel: str,
+                   working_rel: str, tests_directory: Path) -> None:
+    """Copy only the saved notebook and read-only assessment inputs."""
+    notebook = workspace.joinpath(*Path(notebook_rel).parts)
+    if not notebook.is_file() or notebook.is_symlink():
+        raise ConfigurationError("configured notebook is missing or a symlink")
+    notebook_target = target.joinpath(*Path(notebook_rel).parts)
+    notebook_target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(notebook, notebook_target)
+    shutil.copy2(template / "notebook-assessment.json", target / "notebook-assessment.json")
+    working_target = target if working_rel == "." else target.joinpath(*Path(working_rel).parts)
+    working_target.mkdir(parents=True, exist_ok=True)
+    copied_bytes = notebook.stat().st_size + (template / "notebook-assessment.json").stat().st_size
+    for source, destination in ((template / "data", working_target / "data"),
+                                (tests_directory, target / "tests")):
+        if source.is_symlink() or not source.is_dir():
+            raise ConfigurationError(f"assessment input directory is missing or a symlink: {source.name}")
+        for child in source.rglob("*"):
+            if child.is_symlink():
+                raise ConfigurationError(f"assessment input contains a symlink: {child.name}")
+            if child.is_file():
+                copied_bytes += child.stat().st_size
+                if copied_bytes > MAX_WORKSPACE_BYTES:
+                    raise ConfigurationError("snapshot inputs exceed the size limit")
+        shutil.copytree(source, destination, ignore=shutil.ignore_patterns("__pycache__", ".ipynb_checkpoints", ".git"))
 
 
 def _write_bounded(source: Path, target: Path, limit: int) -> None:
@@ -129,8 +143,10 @@ def execute_notebook(config: RuntimeConfig, *, notebook_path: Path | None = None
         snapshot = Path(temp) / "workspace"
         snapshot.mkdir()
         try:
-            _copy_snapshot(workspace, snapshot, config.assessment.notebook_relative_path,
-                           config.assessment.working_relative_path)
+            _copy_snapshot(workspace, config.template_dir, snapshot,
+                           config.assessment.notebook_relative_path,
+                           config.assessment.working_relative_path,
+                           config.assessment.tests_directory)
             snapshot_notebook = snapshot / notebook_rel
             if not snapshot_notebook.exists():
                 shutil.copy2(notebook_real, snapshot_notebook)
@@ -165,26 +181,32 @@ def execute_notebook(config: RuntimeConfig, *, notebook_path: Path | None = None
                                                stderr=subprocess.STDOUT, start_new_session=True)
                 except OSError as exc:
                     raise ExecutionFailure("KERNEL_START_FAILED", f"could not start notebook worker: {exc}") from exc
+                with _ACTIVE_LOCK:
+                    _ACTIVE_WORKERS[process.pid] = process
                 try:
-                    process.wait(timeout=config.execution_timeout_seconds)
-                except subprocess.TimeoutExpired as exc:
                     try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
+                        process.wait(timeout=config.execution_timeout_seconds)
+                    except subprocess.TimeoutExpired as exc:
                         try:
-                            os.killpg(process.pid, signal.SIGKILL)
+                            os.killpg(process.pid, signal.SIGTERM)
                         except ProcessLookupError:
                             pass
-                        process.wait(timeout=3)
-                    if executed_temp.is_file():
-                        _write_bounded(executed_temp, run_results / "executed.ipynb",
-                                       MAX_NOTEBOOK_BYTES + MAX_NOTEBOOK_OUTPUT_BYTES)
-                    raise ExecutionFailure("EXECUTION_TIMEOUT", "notebook exceeded the total execution deadline",
-                                            executed=run_results / "executed.ipynb") from exc
+                        try:
+                            process.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            process.wait(timeout=3)
+                        if executed_temp.is_file():
+                            _write_bounded(executed_temp, run_results / "executed.ipynb",
+                                           MAX_NOTEBOOK_BYTES + MAX_NOTEBOOK_OUTPUT_BYTES)
+                        raise ExecutionFailure("EXECUTION_TIMEOUT", "notebook exceeded the total execution deadline",
+                                                executed=run_results / "executed.ipynb") from exc
+                finally:
+                    with _ACTIVE_LOCK:
+                        _ACTIVE_WORKERS.pop(process.pid, None)
             if log_path.stat().st_size > MAX_OUTPUT_BYTES:
                 raise ExecutionFailure("OUTPUT_LIMIT", "notebook worker log exceeded the output limit",
                                         executed=executed_temp)

@@ -35,7 +35,7 @@ class AssessmentConfig:
     execution_timeout_seconds: int
     test_command: str
     max_score: int
-    tests_relative_path: str
+    tests_directory: Path
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,7 @@ class RuntimeConfig:
     assessment_slug: str
     workspace_dir: Path
     results_dir: Path
+    template_dir: Path
     kernel_name: str
     cell_timeout_seconds: int
     execution_timeout_seconds: int
@@ -85,11 +86,13 @@ def _integer(value: Any, label: str, minimum: int, maximum: int) -> int:
     return number
 
 
-def load_assessment(workspace: Path, expected_slug: str, env_kernel: str,
+def load_assessment(workspace: Path, template_dir: Path, expected_slug: str, env_kernel: str,
                     env_cell_timeout: int, env_execution_timeout: int) -> AssessmentConfig:
     if not SLUG_RE.fullmatch(expected_slug) or ".." in expected_slug:
         raise ConfigurationError("ASSESSMENT_SLUG must be a simple slug")
-    config_path = workspace / "notebook-assessment.json"
+    config_path = template_dir / "notebook-assessment.json"
+    if not template_dir.is_dir() or template_dir.is_symlink():
+        raise ConfigurationError("assessment template is missing")
     if config_path.is_symlink():
         raise ConfigurationError("notebook-assessment.json must not be a symlink")
     try:
@@ -121,15 +124,17 @@ def load_assessment(workspace: Path, expected_slug: str, env_kernel: str,
     if test_command != "python -m pytest tests -q":
         raise ConfigurationError("testCommand must be 'python -m pytest tests -q'")
     max_score = _integer(raw["maxScore"], "maxScore", 1, 10000)
-    tests_path = workspace / "tests"
-    tests_rel = "tests"
-    if tests_path.exists():
-        confined_path(workspace, tests_rel, "tests")
+    tests_path, _tests_relative = confined_path(template_dir, "tests", "tests")
+    if not tests_path.is_dir():
+        raise ConfigurationError("assessment tests directory is missing")
+    data_path, _data_relative = confined_path(template_dir, "data", "data")
+    if not data_path.is_dir():
+        raise ConfigurationError("assessment data directory is missing")
     # Environment settings are the operator's bounded runtime overrides.
     cell_timeout = min(env_cell_timeout, raw_cell)
     total_timeout = min(env_execution_timeout, raw_total)
     return AssessmentConfig(slug, notebook, notebook_rel, kernel, working, working_rel,
-                            cell_timeout, total_timeout, test_command, max_score, tests_rel)
+                            cell_timeout, total_timeout, test_command, max_score, tests_path)
 
 
 def load_config() -> RuntimeConfig:
@@ -147,8 +152,12 @@ def load_config() -> RuntimeConfig:
     total = _integer(os.environ.get("EXECUTION_TIMEOUT_SECONDS", "300"), "EXECUTION_TIMEOUT_SECONDS", 1, 3600)
     if not workspace.is_dir():
         raise ConfigurationError("workspace is missing")
-    assessment = load_assessment(workspace, slug, kernel, cell, total)
-    return RuntimeConfig(slug, workspace.resolve(), results.resolve(strict=False), kernel,
+    template_root = Path(os.environ.get("TEMPLATE_ROOT", "/opt/templates"))
+    if not template_root.is_absolute():
+        raise ConfigurationError("TEMPLATE_ROOT must be an absolute path")
+    template_dir = template_root / slug
+    assessment = load_assessment(workspace, template_dir, slug, kernel, cell, total)
+    return RuntimeConfig(slug, workspace.resolve(), results.resolve(strict=False), template_dir.resolve(strict=True), kernel,
                          assessment.cell_timeout_seconds, assessment.execution_timeout_seconds,
                          assessment)
 
