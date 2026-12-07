@@ -10,3 +10,5 @@ results/
 workspace/
 dist/
 build/
+reference/
+examples/sales-analysis-wrong/

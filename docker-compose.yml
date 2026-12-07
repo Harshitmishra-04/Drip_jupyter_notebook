@@ -17,7 +17,7 @@ services:
     expose:
       - "9090"
     volumes:
-      - ./examples:/opt/templates:ro
+      - ./examples/sales-analysis:/opt/templates/sales-analysis:ro
       # Retained by `docker compose down`; removed only by explicit volume deletion.
       - project:/home/coder/project
       - results:/home/coder/results

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "slug": "sales-analysis",
+  "notebookPath": "assessment.ipynb",
+  "kernelName": "drip-python",
+  "workingDirectory": ".",
+  "cellTimeoutSeconds": 30,
+  "executionTimeoutSeconds": 90,
+  "testCommand": "python -m pytest tests -q",
+  "maxScore": 100
+}

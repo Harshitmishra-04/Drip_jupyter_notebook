@@ -1,5 +1,7 @@
 FROM codercom/code-server:4.146.0-ubuntu
 
+ARG PYTHON_DEB_VERSION=3.12.3-1ubuntu0.18
+
 USER root
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -8,14 +10,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     CODE_SERVER_VERSION=4.146.0 \
-    PYTHON_VERSION=3.12
+    PYTHON_VERSION=3.12.3
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         ca-certificates \
         curl \
-        python3.12 \
-        python3.12-venv \
+        python3.12=${PYTHON_DEB_VERSION} \
+        python3.12-venv=${PYTHON_DEB_VERSION} \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements-runtime.txt /tmp/requirements-runtime.txt
@@ -55,6 +57,9 @@ RUN chmod 0755 /usr/local/bin/register-kernel \
 COPY scripts/entrypoint.sh /usr/local/bin/notebook-entrypoint
 RUN chmod 0755 /usr/local/bin/notebook-entrypoint
 
+COPY runtime /opt/notebook-runtime/runtime
+RUN chown -R coder:coder /opt/notebook-runtime
+
 RUN mkdir -p /home/coder/.local/share/code-server/User
 COPY examples/sales-analysis/.vscode/settings.json /home/coder/.local/share/code-server/User/settings.json
 RUN chown coder:coder /home/coder/.local/share/code-server/User/settings.json
@@ -63,7 +68,8 @@ ENV WORKSPACE_DIR=/home/coder/project \
     RESULTS_DIR=/home/coder/results \
     KERNEL_NAME=drip-python \
     JUPYTER_PATH=/opt/venv/share/jupyter \
-    PATH=/opt/venv/bin:${PATH}
+    PATH=/opt/venv/bin:${PATH} \
+    PYTHONPATH=/opt/notebook-runtime
 
 EXPOSE 8080 9090
 WORKDIR /home/coder/project
