@@ -60,3 +60,19 @@ Failures return `success: false`, `errorCode`, and `message`. HTTP mapping:
 - One grading operation runs at a time; concurrent submissions receive 409. `/health` remains available while a run executes.
 - The API does not execute a command supplied by a caller. `testCommand` is validated against the fixed public pytest invocation.
 - This API is an internal demonstration endpoint, not an authentication layer or tamper-proof private grader. Production isolation, authentication, per-candidate rate limits, and private checks belong in the DRIP host platform and a separate trusted grader.
+
+## Disposable safety check
+
+The following PowerShell commands create a temporary container and temporary workspace. The script checks traversal and symlink escapes, rejects request bodies that supply a path or command, and confirms a concurrent submit gets `409 RUN_BUSY`. The separate output-flood fixture is covered by the CLI checks in `docs/EXECUTION.md`.
+
+```powershell
+docker compose run -d --name notebook-safety-check --no-deps `
+  -e WORKSPACE_DIR=/tmp/notebook-safety-workspace `
+  -e RESULTS_DIR=/tmp/notebook-safety-results `
+  --volume ./scripts:/opt/safety-scripts:ro `
+  notebook-workspace
+docker exec notebook-safety-check /opt/venv/bin/python /opt/safety-scripts/verify-api-safety.py
+docker rm -f notebook-safety-check
+```
+
+Expected final lines are `path_traversal=rejected`, `symlink_escape=rejected`, `caller_path=rejected`, `caller_command=rejected`, and `concurrent_submit=409_RUN_BUSY`.

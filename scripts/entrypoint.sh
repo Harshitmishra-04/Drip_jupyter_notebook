@@ -3,6 +3,7 @@ set -euo pipefail
 
 assessment_slug="${ASSESSMENT_SLUG:-sales-analysis}"
 workspace_dir="${WORKSPACE_DIR:-/home/coder/project}"
+results_dir="${RESULTS_DIR:-/home/coder/results}"
 template_root="/opt/templates"
 template_dir="$template_root/$assessment_slug"
 
@@ -18,7 +19,7 @@ if [ ! -d "$template_dir" ] || [ -L "$template_dir" ]; then
   exit 2
 fi
 
-mkdir -p "$workspace_dir"
+mkdir -p "$workspace_dir" "$results_dir"
 # Seed only a fresh workspace so saved candidate files are never overwritten.
 if [ -z "$(find "$workspace_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
   cp -R "$template_dir"/. "$workspace_dir"/

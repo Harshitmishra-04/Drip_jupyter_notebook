@@ -127,6 +127,25 @@ except OSError:
     _artifact["plot"] = {"exists": False, "validPng": False, "bytes": 0}
 (_Path(_RESULTS_DIR) / "check_artifacts.json").write_text(_json.dumps(_artifact, allow_nan=False), encoding="utf-8")
 '''
+    if os.environ.get("ASSESSMENT_SLUG") == "stats-analysis":
+        trusted_source = r'''import json as _json
+from pathlib import Path as _Path
+_values = [1.0, 2.0, 2.0, 5.0]
+try:
+    _summary = describe_values(_values)
+    _summary = {str(k): float(v) if hasattr(v, "__float__") else v for k, v in _summary.items()}
+    _plot = _Path("results/distribution.png")
+    _plot_info = {"exists": _plot.is_file(), "validPng": False, "bytes": 0}
+    if _plot_info["exists"]:
+        _bytes = _plot.read_bytes()
+        _plot_info.update(validPng=_bytes.startswith(b"\x89PNG\r\n\x1a\n") and len(_bytes) > 24,
+                          bytes=len(_bytes))
+    _artifact = {"statistics": _summary, "plot": _plot_info}
+except BaseException as _exc:
+    _artifact = {"statistics_error": type(_exc).__name__ + ": " + str(_exc)[:500],
+                 "plot": {"exists": False, "validPng": False, "bytes": 0}}
+(_Path(_RESULTS_DIR) / "check_artifacts.json").write_text(_json.dumps(_artifact, allow_nan=False), encoding="utf-8")
+'''
     results_dir.mkdir(parents=True, exist_ok=True)
     notebook.cells.append(nbformat.v4.new_code_cell("_RESULTS_DIR = " + repr(str(results_dir))))
     notebook.cells.append(nbformat.v4.new_code_cell(trusted_source))

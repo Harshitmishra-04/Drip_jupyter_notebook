@@ -20,6 +20,10 @@ RUN apt-get update \
         python3.12-venv=${PYTHON_DEB_VERSION} \
     && rm -rf /var/lib/apt/lists/*
 
+# The pinned code-server base bundles GitHub Copilot Chat. It has no verified
+# global setting to disable its panel, so remove that built-in AI extension.
+RUN rm -rf /usr/lib/code-server/lib/vscode/extensions/copilot
+
 COPY requirements-runtime.txt /tmp/requirements-runtime.txt
 RUN python3.12 -m venv /opt/venv \
     && /opt/venv/bin/python -m pip install --no-cache-dir -r /tmp/requirements-runtime.txt \

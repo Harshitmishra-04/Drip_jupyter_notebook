@@ -169,6 +169,7 @@ def execute_notebook(config: RuntimeConfig, *, notebook_path: Path | None = None
                 "MPLBACKEND": "Agg",
                 "PYTHONUNBUFFERED": "1",
                 "_RESULTS_DIR": str(temp_results),
+                "ASSESSMENT_SLUG": config.assessment_slug,
             }
             Path(env["HOME"]).mkdir()
             command = [sys.executable, "-m", "runtime.notebook_worker", "--notebook", str(snapshot_notebook),
@@ -239,10 +240,11 @@ def execute_notebook(config: RuntimeConfig, *, notebook_path: Path | None = None
             if check_path.exists():
                 _write_bounded(check_path, run_results / "check_artifacts.json", MAX_ARTIFACT_BYTES)
                 artifacts.append("check_artifacts.json")
-            plot_path = working / "results" / "sales-by-category.png"
+            plot_name = "distribution.png" if config.assessment_slug == "stats-analysis" else "sales-by-category.png"
+            plot_path = working / "results" / plot_name
             if plot_path.exists():
-                _write_bounded(plot_path, run_results / "sales-by-category.png", MAX_ARTIFACT_BYTES)
-                artifacts.append("sales-by-category.png")
+                _write_bounded(plot_path, run_results / plot_name, MAX_ARTIFACT_BYTES)
+                artifacts.append(plot_name)
             if sum(p.stat().st_size for p in run_results.rglob("*") if p.is_file()) > MAX_RESULTS_BYTES:
                 raise ExecutionFailure("OUTPUT_LIMIT", "result artifacts exceed the per-run size limit",
                                         executed=run_results / "executed.ipynb")

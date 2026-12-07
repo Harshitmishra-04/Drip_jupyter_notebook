@@ -1,0 +1,17 @@
+version: 1
+metadata:
+  name: Notebook Workspace Assessment
+  description: Candidate notebook workspace with public checks and bounded execution.
+configuration:
+  assessment_type: notebook
+  scoring:
+    command: python -m runtime.grading
+    output_files:
+      - result.json
+      - executed.ipynb
+  ide_config:
+    default_open_files:
+      - /home/coder/project/assessment.ipynb
+      - /home/coder/project/README.md
+  test_command: docker compose exec notebook-workspace curl -sS -X POST http://127.0.0.1:9090/api/run-tests -H 'Content-Type: application/json' -d '{}'
+  submit_command: docker compose exec notebook-workspace curl -sS -X POST http://127.0.0.1:9090/api/submit -H 'Content-Type: application/json' -d '{}'

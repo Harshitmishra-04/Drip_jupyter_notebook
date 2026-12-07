@@ -11,4 +11,5 @@ workspace/
 dist/
 build/
 reference/
+tests/
 examples/sales-analysis-wrong/
