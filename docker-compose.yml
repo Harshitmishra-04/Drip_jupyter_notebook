@@ -1,0 +1,34 @@
+services:
+  notebook-workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: notebook-workspace:phase1
+    container_name: notebook-workspace
+    environment:
+      ASSESSMENT_SLUG: ${ASSESSMENT_SLUG:-sales-analysis}
+      WORKSPACE_DIR: ${WORKSPACE_DIR:-/home/coder/project}
+      RESULTS_DIR: ${RESULTS_DIR:-/home/coder/results}
+      KERNEL_NAME: ${KERNEL_NAME:-drip-python}
+      CELL_TIMEOUT_SECONDS: ${CELL_TIMEOUT_SECONDS:-30}
+      EXECUTION_TIMEOUT_SECONDS: ${EXECUTION_TIMEOUT_SECONDS:-300}
+    ports:
+      - "127.0.0.1:8080:8080"
+    expose:
+      - "9090"
+    volumes:
+      - ./examples:/opt/templates:ro
+      # Retained by `docker compose down`; removed only by explicit volume deletion.
+      - project:/home/coder/project
+      - results:/home/coder/results
+    init: true
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3G
+
+volumes:
+  project:
+  results:

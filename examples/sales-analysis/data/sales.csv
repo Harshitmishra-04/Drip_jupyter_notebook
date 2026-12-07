@@ -1,0 +1,8 @@
+transaction_id,date,category,amount
+tx-1,2025-01-02, Books ,100.00
+tx-2,2025-01-03,books,50.00
+tx-2,2025-01-03,books,50.00
+tx-3,2025-01-04,Software,200.00
+tx-4,2025-01-05,Books,
+tx-5,2025-01-06, software ,75.00
+tx-6,2025-01-07,,25.00
